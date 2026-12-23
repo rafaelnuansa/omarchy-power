@@ -1126,7 +1126,7 @@ Panel {
     }
   }
 
-  // Material-style capsule (end4 / iNiR): the fill is the charge level, and the
+  // Capsule in the style of One UI and end-4's bar: the fill is the charge level, and the
   // number is drawn twice so it stays readable on both sides of the fill edge.
   component BatteryPill: Item {
     id: cell

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "rafael.power",
-  "name": "My Power",
+  "name": "Power Dashboard",
   "version": "1.1.0",
-  "author": "Omarchy",
+  "author": "rafaelnuansa",
   "description": "Battery ring, health and charge cycles, 24-hour history, busiest apps, charge limit and power profile",
   "kinds": [
     "bar-widget"
@@ -12,12 +12,13 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "My Power",
+    "displayName": "Power Dashboard",
     "description": "Battery ring, health and charge cycles, 24-hour history, busiest apps, charge limit and power profile",
     "category": "System",
     "allowMultiple": false
   },
   "omarchy": {
     "clonedFrom": "omarchy.power"
-  }
+  },
+  "license": "MIT"
 }
