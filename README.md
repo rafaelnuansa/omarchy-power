@@ -27,7 +27,7 @@ The widget is hidden on machines without a battery. On short screens the list of
 
 ## Permissions
 
-Reads `/sys/class/power_supply` and, while the panel is open, the process list through `top`. The charge limit and power profile are changed only when you use their controls, through Omarchy's own `omarchy-battery-limit` and `omarchy-powerprofiles-set`. It makes no web requests.
+Reads `/sys/class/power_supply`, Omarchy's battery history (`~/.local/state/omarchy/battery/usage.json`) and, while the panel is open, the process list through `top`. The charge limit and power profile are changed only when you use their controls, through Omarchy's own `omarchy-battery-limit` and `omarchy-powerprofiles-set`. It makes no web requests.
 
 ## Dependencies
 

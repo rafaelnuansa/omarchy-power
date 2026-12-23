@@ -180,6 +180,15 @@ function moveFocus(focusRow, profileIndex, dx, dy, hasLimit, hasTopUp, profileCo
   return { focusRow: rows[rowIdx], profileIndex: pIdx }
 }
 
+function parseUsage(raw) {
+  try {
+    var hours = JSON.parse(raw)
+    return hours && typeof hours === "object" ? hours : {}
+  } catch (e) {
+    return {}
+  }
+}
+
 // The last 24 hours, oldest first, from the battery service's hourly
 // tallies. An hour with no level of its own (asleep or off) sits on the line
 // between its neighbours, marked unmeasured; `change` is the level against
@@ -285,6 +294,7 @@ if (typeof module !== "undefined") {
     formatSleepTooltip: formatSleepTooltip,
     isLowS0ix: isLowS0ix,
     moveFocus: moveFocus,
+    parseUsage: parseUsage,
     usageChart: usageChart,
     parseHealth: parseHealth,
     healthGrade: healthGrade,

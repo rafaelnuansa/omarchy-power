@@ -15,4 +15,7 @@ const head = "\n  PID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ COMMAND\n", row 
 const top = "4\nx" + head + row(1, 400, "old") + "\ny" + head + row(1, 20, "brave") + row(2, 60, "brave") + row(3, 40, "Web Content") + row(4, 90, "top") + row(5, 0, "idle") + row(6, 4, "constructor")
 assert.deepStrictEqual(m.busyApps(top, 3), [{ name: "brave", share: 20 }, { name: "Web Content", share: 10 }, { name: "constructor", share: 1 }])
 assert.deepStrictEqual(m.busyApps("", 3), [])
+for (const bad of ["", "{", "null", "3"]) assert.deepStrictEqual(m.parseUsage(bad), {})
+const chart = m.usageChart(m.parseUsage('{"7200":{"level":80,"used":2,"screen":60}}'), 7300)
+assert.strictEqual(chart.columns[23].level, 80); assert.strictEqual(chart.used, 2)
 console.log("ok")

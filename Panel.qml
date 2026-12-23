@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
+import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
 import qs.Commons
@@ -26,8 +27,6 @@ Panel {
   property string focusRow: "profile"
   property string chargeLimitError: ""
   property bool cursorActive: false
-  readonly property var batteryService: bar && bar.shell && typeof bar.shell.firstPartyServiceFor === "function"
-    ? bar.shell.firstPartyServiceFor("omarchy.battery") : null
   readonly property bool showPercentage: setting("showPercentage", false) === true
   // With the percentage shown the button paints a text block wider than an
   // icon, so the open-panel mark takes the painted width instead of the
@@ -247,7 +246,7 @@ Panel {
 
     refreshBatteryInfo()
     healthProc.running = true
-    usage = Model.usageChart(batteryService ? batteryService.usage : null, Math.floor(Date.now() / 1000))
+    usageFile.reload()
     if (profiles.length === 0 && !profilesProc.running) profilesProc.running = true
   }
 
@@ -336,8 +335,7 @@ Panel {
         return
       }
 
-      if (batteryService && batteryService.activePowerProfile)
-        syncActiveProfile(batteryService.activePowerProfile)
+      if (!profilesProc.running) profilesProc.running = true
       chargeLimitError = ""
       refresh()
       var idx = profiles.indexOf(activeProfile)
@@ -358,15 +356,13 @@ Panel {
     function onProfileChanged() { root.syncActiveProfile(root.profileName(PowerProfiles.profile)) }
   }
 
-  Connections {
-    target: root.batteryService
-    function onActivePowerProfileChanged() {
-      if (root.batteryService) root.syncActiveProfile(root.batteryService.activePowerProfile)
-    }
-    function onChargeLimitSignalsChanged() {
-      if (root.opened) root.refresh()
-      else root.refreshBatteryInfo()
-    }
+  // Omarchy's battery service keeps the hourly tallies, but plugins cannot reach
+  // the service itself. It saves this file at least once an hour.
+  FileView {
+    id: usageFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/battery/usage.json"
+    printErrors: false
+    onLoaded: root.usage = Model.usageChart(Model.parseUsage(text()), Math.floor(Date.now() / 1000))
   }
 
   Process {
@@ -405,13 +401,10 @@ Panel {
       var deferred = root.deferredProfile
       root.deferredProfile = ""
       if (exitCode !== 0) {
-        if (root.batteryService && root.batteryService.activePowerProfile)
-          root.syncActiveProfile(root.batteryService.activePowerProfile, true)
         if (!profilesProc.running) profilesProc.running = true
       } else {
         if (deferred !== "") root.syncActiveProfile(deferred, true)
-        if (root.batteryService) root.batteryService.refreshPowerProfile()
-        else if (!profilesProc.running) profilesProc.running = true
+        if (!profilesProc.running) profilesProc.running = true
       }
     }
   }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "rafael.power",
   "name": "Power Dashboard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "rafaelnuansa",
   "description": "Battery ring, health and charge cycles, 24-hour history, busiest apps, charge limit and power profile",
   "kinds": [
