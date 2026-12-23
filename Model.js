@@ -222,6 +222,50 @@ function usageChart(hours, nowSeconds) {
   return { columns: columns, screen: screen, used: used }
 }
 
+// "path:value" lines from /sys/class/power_supply. Several batteries add up; the
+// ones in mice and headsets (scope Device) are left out. Capacities are in Wh.
+function parseHealth(raw) {
+  var supplies = {}
+  String(raw || "").split("\n").forEach(function(line) {
+    var m = /\/power_supply\/([^\/]+)\/(\w+):(.*)$/.exec(line)
+    if (m) (supplies[m[1]] = supplies[m[1]] || {})[m[2]] = m[3].trim()
+  })
+  var full = 0, design = 0, cycles = 0
+  Object.keys(supplies).forEach(function(name) {
+    var b = supplies[name]
+    if (b.type !== "Battery" || b.scope === "Device") return
+    var volts = Number(b.voltage_min_design) / 1e6
+    var now = b.energy_full ? Number(b.energy_full) / 1e6 : Number(b.charge_full) / 1e6 * volts
+    var fresh = b.energy_full_design ? Number(b.energy_full_design) / 1e6 : Number(b.charge_full_design) / 1e6 * volts
+    if (!(now > 0 && fresh > 0)) return
+    full += now
+    design += fresh
+    cycles = Math.max(cycles, Number(b.cycle_count) || 0)
+  })
+  // A new battery can hold a little more than its label says.
+  return design > 0 ? { full: full, design: design, percent: Math.min(100, 100 * full / design), cycles: cycles } : null
+}
+
+function healthGrade(percent) {
+  return percent >= 80 ? "good" : percent >= 60 ? "worn" : "poor"
+}
+
+// `nproc` and then `top -bn2`: the last frame, summed by name, as a share of the whole CPU.
+function busyApps(raw, limit) {
+  var text = String(raw || ""), cores = Math.max(1, parseInt(text, 10) || 1), sums = {}
+  var frames = text.split(/\n\s*PID\s+USER[^\n]*\n/)
+  if (frames.length < 2) return []
+  frames[frames.length - 1].split("\n").forEach(function(line) {
+    var f = line.trim().split(/\s+/)
+    if (f.length < 12 || !/^\d+$/.test(f[0])) return
+    var name = f.slice(11).join(" ")
+    if (name !== "top") sums["$" + name] = (sums["$" + name] || 0) + Number(f[8])
+  })
+  return Object.keys(sums).map(function(k) { return { name: k.slice(1), share: sums[k] / cores } })
+    .filter(function(a) { return a.share >= 0.1 })
+    .sort(function(a, b) { return b.share - a.share }).slice(0, limit)
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     clampIndex: clampIndex,
@@ -241,6 +285,9 @@ if (typeof module !== "undefined") {
     formatSleepTooltip: formatSleepTooltip,
     isLowS0ix: isLowS0ix,
     moveFocus: moveFocus,
-    usageChart: usageChart
+    usageChart: usageChart,
+    parseHealth: parseHealth,
+    healthGrade: healthGrade,
+    busyApps: busyApps
   }
 }

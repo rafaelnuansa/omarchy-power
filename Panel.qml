@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Shapes
 import Quickshell.Io
 import Quickshell.Services.UPower
 import qs.Commons
@@ -16,6 +17,8 @@ Panel {
   // permits — needed for the togglePercentage method below.
   manageIpc: false
   property var batteryInfo: ({})
+  property var health: null
+  property var busy: []
   property var profiles: []
   property string activeProfile: ""
   property int profileIndex: 0
@@ -243,6 +246,7 @@ Panel {
     if (!batteryPresent) return
 
     refreshBatteryInfo()
+    healthProc.running = true
     usage = Model.usageChart(batteryService ? batteryService.usage : null, Math.floor(Date.now() / 1000))
     if (profiles.length === 0 && !profilesProc.running) profilesProc.running = true
   }
@@ -370,8 +374,23 @@ Panel {
     command: ["omarchy-battery-status", "--shell"]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.updateBatteryInfo(text) }
     onExited: {
+      // After the panel's own commands, so they do not show up as busy apps.
+      if (root.opened) busyProc.running = true
       if (root.batteryRefreshPending) Qt.callLater(root.refreshBatteryInfo)
     }
+  }
+
+  Process {
+    id: healthProc
+    command: ["bash", "-c", "grep -Hs . /sys/class/power_supply/*/{type,scope,cycle_count,energy_full,energy_full_design,charge_full,charge_full_design,voltage_min_design}"]
+    stdout: StdioCollector { onStreamFinished: root.health = Model.parseHealth(text) }
+  }
+
+  // CPU time is only a stand-in for power: the screen and GPU are not in it.
+  Process {
+    id: busyProc
+    command: ["sh", "-c", "nproc; LC_ALL=C exec top -bn2 -d1 -w512"]
+    stdout: StdioCollector { onStreamFinished: root.busy = Model.busyApps(text, 3) }
   }
 
   Process {
@@ -510,18 +529,77 @@ Panel {
         anchors.top: parent.top
         spacing: Style.space(14)
 
-        // ---------- Hero: battery icon · title/status · percentage ----------
-        Item {
+        // ---------- Hero: charge ring · title, status, time and rate ----------
+        Row {
           width: parent.width
-          implicitHeight: Math.max(heroLabels.implicitHeight, heroPercent.implicitHeight)
+          spacing: Style.space(18)
+
+          Item {
+            id: ring
+            width: Style.space(104)
+            height: width
+            anchors.verticalCenter: parent.verticalCenter
+            readonly property real stroke: Style.space(9)
+            readonly property bool low: root.discharging && root.batteryFraction <= 0.2
+            readonly property color ink: low ? Commons.Color.urgent : root.charging ? Commons.Color.accent : root.batteryFillColor
+            property real level: root.batteryFraction
+            Behavior on level { NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic } }
+
+            RingArc { sweep: 360; ink: Qt.alpha(root.bar.foreground, 0.12) }
+            RingArc {
+              sweep: 360 * ring.level
+              ink: ring.ink
+              // Subtle pulse while charging — visible signal that energy is flowing in.
+              SequentialAnimation on opacity {
+                running: root.charging && root.opened && !Style.reduceMotion
+                loops: Animation.Infinite
+                alwaysRunToEnd: true
+                NumberAnimation { from: 1.0; to: 0.55; duration: Style.duration(950); easing.type: Easing.InOutSine }
+                NumberAnimation { from: 0.55; to: 1.0; duration: Style.duration(950); easing.type: Easing.InOutSine }
+              }
+            }
+
+            // Marks the charge limit on the ring while it is enforced.
+            Item {
+              anchors.fill: parent
+              rotation: 360 * root.chargeLimitFraction
+              visible: root.chargeLimitFraction > 0 && root.activeChargeLimit === "on" && !root.chargeThresholdActive
+              Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: -Style.space(2)
+                width: Math.max(2, Style.space(3))
+                height: ring.stroke + Style.space(4)
+                radius: width / 2
+                color: root.bar.foreground
+              }
+            }
+
+            Column {
+              anchors.centerIn: parent
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%"
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.display
+                font.bold: true
+              }
+              Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                textFormat: Text.PlainText
+                text: root.batteryIcon()
+                color: ring.ink
+                font.family: root.bar.fontFamily
+                font.pixelSize: Style.font.body
+              }
+            }
+          }
 
           Column {
-            id: heroLabels
-            anchors.left: parent.left
-            anchors.right: heroPercent.left
-            anchors.rightMargin: Style.space(10)
+            width: parent.width - ring.width - parent.spacing
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(2)
+            spacing: Style.space(4)
 
             Text {
               text: Commons.I18n.t("power.battery")
@@ -543,140 +621,48 @@ Panel {
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight
               width: parent.width
+              bottomPadding: Style.space(6)
             }
-          }
 
-          Text {
-            id: heroPercent
-            textFormat: Text.PlainText
-            text: root.reading(root.batteryInfo.percentage)
-              || (root.batteryPresent ? Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%" : "—")
-            color: root.bar.foreground
-            font.family: root.bar.fontFamily
-            font.pixelSize: Style.font.title
-            opacity: 0.6
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
+            InfoPair {
+              label: root.chargeThresholdActive ? Commons.I18n.t("power.chargeLimit") : (root.discharging ? Commons.I18n.t("power.timeLeft") : Commons.I18n.t("power.timeToFull"))
+              value: root.chargeThresholdActive ? (root.reading(root.batteryInfo.threshold) || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
+            }
+            InfoPair {
+              label: root.chargeThresholdActive ? Commons.I18n.t("power.batteryState") : (root.discharging ? Commons.I18n.t("power.discharging") : Commons.I18n.t("power.charging"))
+              value: root.chargeThresholdActive ? Commons.I18n.t("power.holding") : (root.batteryFull ? "-" : root.reading(root.batteryInfo.rate))
+            }
+            Item {
+              visible: root.sleepShort !== ""
+              width: parent.width
+              implicitHeight: sleepPair.implicitHeight
 
-            Behavior on color { ColorAnimation { duration: Style.duration(200) } }
+              InfoPair {
+                id: sleepPair
+                label: Commons.I18n.t("power.lastSleep")
+                value: root.sleepShort
+                valueColor: root.sleepLowS0ix ? Commons.Color.warning : root.bar.foreground
+              }
+
+              MouseArea {
+                id: sleepMouse
+                anchors.fill: parent
+                hoverEnabled: true
+              }
+
+              PanelToolTip {
+                visible: root.sleepTooltip !== "" && sleepMouse.containsMouse
+                text: root.sleepTooltip
+                fontFamily: root.bar.fontFamily
+              }
+            }
           }
         }
 
-        // ---------- Battery progress bar (+ optional charge limit tick) ----------
-        Item {
-          width: parent.width
-          implicitHeight: Style.space(12)
-
-          Rectangle {
-            id: barTrack
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            height: Style.space(8)
-            radius: height / 2
-            color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.12)
-          }
-
-          Rectangle {
-            id: barFill
-            anchors.left: barTrack.left
-            anchors.verticalCenter: barTrack.verticalCenter
-            height: barTrack.height
-            radius: barTrack.radius
-            color: root.batteryFillColor
-            width: Math.max(barTrack.height, barTrack.width * root.batteryFraction)
-
-            Behavior on width { NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic } }
-            Behavior on color { ColorAnimation { duration: Style.duration(220) } }
-
-            // Subtle pulse while charging — visible signal that energy is flowing in.
-            SequentialAnimation on opacity {
-              running: root.charging && !root.fullyCharged && root.opened && !Style.reduceMotion
-              loops: Animation.Infinite
-              alwaysRunToEnd: true
-              NumberAnimation { from: 1.0; to: 0.55; duration: Style.duration(950); easing.type: Easing.InOutSine }
-              NumberAnimation { from: 0.55; to: 1.0; duration: Style.duration(950); easing.type: Easing.InOutSine }
-            }
-          }
-
-          // Mark the charge limit stop directly on the bar when actively enforcing it.
-          Rectangle {
-            visible: opacity > 0
-            width: Math.max(2, Style.space(2))
-            height: barTrack.height + Style.space(4)
-            radius: 1
-            x: Math.round(barTrack.width * (LayoutMirroring.enabled ? 1 - root.chargeLimitFraction : root.chargeLimitFraction)) - width / 2
-            anchors.verticalCenter: barTrack.verticalCenter
-            color: root.bar.foreground
-            opacity: root.chargeLimitFraction > 0 && root.activeChargeLimit === "on" ? 0.65 : 0
-
-            Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          }
-        }
-
-        // ---------- Stats (+ optional shallow-sleep warning) ----------
-        // Visibility is intentionally only gated by "we've ever loaded data" so
-        // the section never collapses mid-transition. fullyCharged is *not* part
-        // of the condition: UPower briefly reports FullyCharged on plug-in when
-        // the battery sits above the charge-control start threshold, and we
-        // refuse to flicker the whole panel for that ~1s window.
+        // ---------- Shallow-sleep warning ----------
         Column {
-          visible: root.batteryInfo.percentage !== undefined
+          visible: root.sleepLowS0ix
           width: parent.width
-          spacing: Style.space(8)
-
-          Row {
-            width: parent.width
-            spacing: Style.space(20)
-
-            Column {
-              width: (parent.width - parent.spacing) / 2
-              spacing: Style.spacing.labelGap
-              InfoPair { label: Commons.I18n.t("power.batterySize"); value: root.reading(root.batteryInfo.size) }
-              InfoPair {
-                visible: !!root.batteryInfo.health
-                label: Commons.I18n.t("power.batteryHealth")
-                value: root.reading(root.batteryInfo.health)
-              }
-            }
-
-            Column {
-              width: (parent.width - parent.spacing) / 2
-              spacing: Style.spacing.labelGap
-              InfoPair {
-                label: root.chargeThresholdActive ? Commons.I18n.t("power.chargeLimit") : (root.discharging ? Commons.I18n.t("power.timeLeft") : Commons.I18n.t("power.timeToFull"))
-                value: root.chargeThresholdActive ? (root.reading(root.batteryInfo.threshold) || "-") : (root.batteryFlowIdle ? "-" : (root.batteryInfo.time || "—"))
-              }
-              InfoPair {
-                label: root.chargeThresholdActive ? Commons.I18n.t("power.batteryState") : (root.discharging ? Commons.I18n.t("power.discharging") : Commons.I18n.t("power.charging"))
-                value: root.chargeThresholdActive ? Commons.I18n.t("power.holding") : (root.batteryFull ? "-" : root.reading(root.batteryInfo.rate))
-              }
-              Item {
-                visible: root.sleepShort !== ""
-                width: parent.width
-                implicitHeight: sleepPair.implicitHeight
-
-                InfoPair {
-                  id: sleepPair
-                  label: Commons.I18n.t("power.lastSleep")
-                  value: root.sleepShort
-                  valueColor: root.sleepLowS0ix ? Commons.Color.warning : root.bar.foreground
-                }
-
-                MouseArea {
-                  id: sleepMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                }
-
-                PanelToolTip {
-                  visible: root.sleepTooltip !== "" && sleepMouse.containsMouse
-                  text: root.sleepTooltip
-                  fontFamily: root.bar.fontFamily
-                }
-              }
-            }
-          }
 
           Row {
             visible: root.sleepLowS0ix
@@ -703,6 +689,52 @@ Panel {
               width: parent.width - s0ixWarnIcon.implicitWidth - parent.spacing
               anchors.verticalCenter: parent.verticalCenter
             }
+          }
+        }
+
+        // ---------- Battery health: wear against the design capacity, and cycles ----------
+        PanelSeparator {
+          visible: root.health !== null
+          foreground: root.bar.foreground
+        }
+
+        Column {
+          id: healthSection
+          visible: root.health !== null
+          width: parent.width
+          spacing: Style.space(8)
+          readonly property real percent: root.health ? root.health.percent : 0
+          readonly property string grade: Model.healthGrade(percent)
+          readonly property color ink: grade === "good" ? Commons.Color.accent : grade === "worn" ? Commons.Color.warning : Commons.Color.urgent
+
+          Item {
+            width: parent.width
+            implicitHeight: healthHeader.implicitHeight
+            PanelSectionHeader {
+              id: healthHeader
+              text: Commons.I18n.t("power.batteryHealth").toUpperCase()
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+            }
+            InfoValue {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              color: healthSection.ink
+              text: Commons.I18n.formatNumber(Math.round(healthSection.percent)) + "% · " + strings.t(healthSection.grade)
+            }
+          }
+
+          Meter { fraction: healthSection.percent / 100; ink: healthSection.ink; thickness: Style.space(6) }
+
+          InfoPair {
+            visible: !!root.health && root.health.design > 0
+            label: strings.t("capacity")
+            value: root.health ? strings.t("ofNew").replace("%1", Commons.I18n.formatNumber(root.health.full, 1)).replace("%2", Commons.I18n.formatNumber(root.health.design, 1)) : ""
+          }
+          InfoPair {
+            visible: !!root.health && root.health.cycles > 0
+            label: strings.t("cycles")
+            value: root.health ? Commons.I18n.formatNumber(root.health.cycles) : ""
           }
         }
 
@@ -837,6 +869,49 @@ Panel {
               width: (parent.width - parent.spacing) / 2
               label: Commons.I18n.t("power.batteryUsed")
               value: Commons.I18n.formatNumber(Math.round(root.usage.used)) + "%"
+            }
+          }
+        }
+
+        // ---------- Apps using the most CPU right now ----------
+        PanelSeparator {
+          visible: busySection.visible
+          foreground: root.bar.foreground
+        }
+
+        Column {
+          id: busySection
+          // The panel does not scroll: on a short screen the profile buttons matter more.
+          visible: panel.availableCardHeight <= 0 || panel.availableCardHeight >= Style.space(740)
+          width: parent.width
+          spacing: Style.space(8)
+
+          PanelSectionHeader {
+            text: strings.t("busy")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+          }
+
+          // Always three rows tall, so the panel keeps its height as apps come and go.
+          Item {
+            width: parent.width
+            height: busyRows.rowHeight * 3
+            InfoLabel { visible: root.busy.length === 0; text: strings.t("idle") }
+            Column {
+              id: busyRows
+              readonly property real rowHeight: Style.space(24)
+              width: parent.width
+              Repeater {
+                model: root.busy
+                Item {
+                  required property var modelData
+                  width: busyRows.width
+                  height: busyRows.rowHeight
+                  InfoValue { id: appName; width: parent.width - appShare.width - Style.space(8); elide: Text.ElideRight; text: parent.modelData.name }
+                  InfoLabel { id: appShare; anchors.right: parent.right; text: Commons.I18n.formatNumber(parent.modelData.share, 1) + "%" }
+                  Meter { anchors.top: appName.bottom; anchors.topMargin: Style.space(2); fraction: parent.modelData.share / 100; ink: root.bar.foreground; thickness: Style.space(3) }
+                }
+              }
             }
           }
         }
@@ -1113,6 +1188,44 @@ Panel {
       height: Math.round(cell.pillHeight * 0.42)
       radius: width / 2
       color: root.batteryFraction >= 1 ? cell.ink : cell.track
+    }
+  }
+
+  component RingArc: Shape {
+    id: arc
+    property real sweep
+    property real stroke: Style.space(9)
+    property color ink
+    anchors.fill: parent
+    preferredRendererType: Shape.CurveRenderer
+    ShapePath {
+      strokeColor: arc.ink
+      strokeWidth: arc.stroke
+      fillColor: "transparent"
+      capStyle: ShapePath.RoundCap
+      PathAngleArc {
+        centerX: arc.width / 2; centerY: arc.height / 2
+        radiusX: (arc.width - arc.stroke) / 2; radiusY: radiusX
+        startAngle: -90; sweepAngle: arc.sweep
+      }
+    }
+  }
+
+  component Meter: Rectangle {
+    id: meter
+    property real fraction
+    property color ink
+    property real thickness
+    width: parent.width
+    height: thickness
+    radius: height / 2
+    color: Qt.alpha(root.bar.foreground, 0.12)
+    Rectangle {
+      width: parent.width * Math.max(0, Math.min(1, meter.fraction))
+      height: parent.height
+      radius: height / 2
+      color: meter.ink
+      Behavior on width { NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic } }
     }
   }
 

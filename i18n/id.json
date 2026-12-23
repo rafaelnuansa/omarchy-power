@@ -1,1 +1,11 @@
-{"none": "Belum ada riwayat baterai"}
+{
+ "none": "Belum ada riwayat baterai",
+ "good": "Baik",
+ "worn": "Menurun",
+ "poor": "Pertimbangkan ganti",
+ "capacity": "Kapasitas",
+ "ofNew": "%1 dari %2 Wh",
+ "cycles": "Siklus isi daya",
+ "busy": "APLIKASI PALING SIBUK (CPU)",
+ "idle": "Tidak ada yang sibuk saat ini"
+}
